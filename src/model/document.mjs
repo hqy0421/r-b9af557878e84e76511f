@@ -1,3 +1,5 @@
+import { polylineLength, TICK_INTERVAL_LIMITS, TICK_MARK } from "../geometry/ticks.mjs";
+
 export const SHAPES = ["ring", "triangle", "cross", "square"];
 export const SHAPE_LABELS = { ring: "圆环", triangle: "三角", cross: "十字", square: "方框" };
 export const LIMITS = { objects: 150, cells: 40, vertices: 24 };
@@ -32,6 +34,12 @@ export function validate(doc) {
         const next = object.points[i + 1];
         return next && Math.hypot(point.x - next.x, point.y - next.y) < 0.5;
       })) fail("相邻折点须至少相隔 0.5 毫米。");
+      if (object.tickInterval !== undefined && object.tickInterval !== null) {
+        if (!number(object.tickInterval, TICK_INTERVAL_LIMITS.min, TICK_INTERVAL_LIMITS.max))
+          fail("刻度间隔须为 " + TICK_INTERVAL_LIMITS.min + " 至 " + TICK_INTERVAL_LIMITS.max + " 毫米。");
+        const candidateCount = Math.floor(polylineLength(object.points) / object.tickInterval + 1e-9);
+        if (candidateCount > TICK_MARK.maxCount) fail("按此间隔刻度数量超过 " + TICK_MARK.maxCount + " 道，请加大间隔。");
+      }
     } else if (object.kind === "symbol") {
       if (!position(object.x) || !position(object.y) || !SHAPES.includes(object.shape)
           || !number(object.size, 4, 32)) fail("触符形状、尺寸或位置无效。");

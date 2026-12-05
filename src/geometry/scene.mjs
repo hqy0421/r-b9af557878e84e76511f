@@ -1,4 +1,5 @@
 import { DOTS } from "../model/document.mjs";
+import { planTicks, tickInk } from "./ticks.mjs";
 
 const point = (x, y) => ({ x, y });
 const capsule = (a, b, radius) => ({ a, b, radius });
@@ -15,7 +16,7 @@ export function braille(cells, x, y) {
   return ink;
 }
 
-function lineInk({ points, width, pattern }) {
+function lineInk({ points, width, pattern, tickInterval }) {
   const radius = width / 2;
   const ink = [];
   const on = 4;
@@ -37,7 +38,10 @@ function lineInk({ points, width, pattern }) {
     }
     travelled += length;
   }
-  return ink;
+  // 沿线刻度与凸线共用同一组 ink：校查净距、页边和凸印稿都把它当作真实凸痕。
+  const ticks = planTicks(points, tickInterval);
+  for (const tick of ticks) ink.push(...tickInk(tick));
+  return { ink, ticks };
 }
 
 function symbolInk(shape, x, y, size) {
@@ -72,7 +76,12 @@ function group(id, name, kind, ink, placement) {
 export function buildScene(doc) {
   const groups = doc.objects.map(object => {
     const { id, name, kind, x, y } = object;
-    if (kind === "line") return group(id, name, kind, lineInk(object), object.points[0]);
+    if (kind === "line") {
+      const planned = lineInk(object);
+      const lineGroup = group(id, name, kind, planned.ink, object.points[0]);
+      lineGroup.ticks = planned.ticks;
+      return lineGroup;
+    }
     const ink = kind === "braille" ? braille(object.cells, x, y) : symbolInk(object.shape, x, y, object.size);
     return group(id, name, kind, ink, point(x, y));
   });

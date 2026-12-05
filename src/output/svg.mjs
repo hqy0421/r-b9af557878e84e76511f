@@ -19,18 +19,39 @@ function renderInk({ a, b, radius }, hitTarget = false) {
     + '" x2="' + mm(b.x) + '" y2="' + mm(b.y) + '" stroke-width="' + mm(hitTarget ? 4.4 : 2 * radius) + '"/>';
 }
 
-function renderGroup(group, editor, selected, warned) {
+function renderTickLayer(group, tickPick) {
+  if (!group.ticks?.length) return "";
+  const pickedDistance = tickPick && tickPick.id === group.id ? tickPick.distance : null;
+  return group.ticks.map(tick => {
+    const picked = pickedDistance !== null && Math.abs(tick.distance - pickedDistance) < 1e-6;
+    const hit = '<line class="tick-hit" data-tick-distance="' + mm(tick.distance) + '"'
+      + ' x1="' + mm(tick.x - tick.dx) + '" y1="' + mm(tick.y - tick.dy)
+      + '" x2="' + mm(tick.x + tick.dx) + '" y2="' + mm(tick.y + tick.dy)
+      + '" stroke-width="6"><title>第 ' + tick.ordinal + ' 道刻度 · 距起点 '
+      + tick.distance.toFixed(2) + ' 毫米</title></line>';
+    const marker = picked
+      ? '<circle class="tick-picked" cx="' + mm(tick.x) + '" cy="' + mm(tick.y) + '" r="2.6" fill="none" stroke="#1d5c44" stroke-width="0.5" pointer-events="none"/>'
+        + '<text class="tick-readout-label" x="' + mm(tick.x + tick.dx * 2.1)
+        + '" y="' + mm(tick.y + tick.dy * 2.1 + 1.1) + '" font-size="3" fill="#1d5c44" stroke="#fffdf7" stroke-width="0.8" paint-order="stroke" pointer-events="none">'
+        + escapeText(tick.distance.toFixed(1) + " mm") + '</text>'
+      : "";
+    return '<g class="tick-layer">' + hit + marker + "</g>";
+  }).join("");
+}
+
+function renderGroup(group, editor, selected, warned, tickPick) {
   const attrs = editor ? ' data-group="' + group.id + '"' + (group.id.startsWith("legend:") ? "" : ' data-object="' + group.id + '"')
     + ' class="' + (group.id === selected ? "selected " : "") + (warned?.has(group.id) ? "warning" : "") + '"' : "";
   const visible = group.ink.map(mark => renderInk(mark)).join("");
   const handles = editor && !group.id.startsWith("legend:")
     ? (group.ink.length ? group.ink : [{ a: group.placement, b: group.placement }])
       .map(mark => renderInk(mark, true)).join("") : "";
+  const ticks = editor ? renderTickLayer(group, tickPick) : "";
   return '<g' + attrs + ' fill="black" stroke="black" stroke-width="0" stroke-linecap="round">'
-    + '<title>' + escapeText(group.name) + '</title>' + visible + handles + '</g>';
+    + '<title>' + escapeText(group.name) + '</title>' + visible + handles + ticks + '</g>';
 }
 
-export function svgPage(title, scene, { editor = false, selected, warned } = {}) {
+export function svgPage(title, scene, { editor = false, selected, warned, tickPick = null } = {}) {
   const { width, height, margin } = scene.paper;
   const w = mm(width);
   const h = mm(height);
@@ -43,7 +64,7 @@ export function svgPage(title, scene, { editor = false, selected, warned } = {})
   const titleId = editor ? "editor-sheet-name" : "sheet-name";
   return '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="' + titleId + '" width="' + w + 'mm" height="' + h
     + 'mm" viewBox="0 0 ' + w + ' ' + h + '"><title id="' + titleId + '">' + escapeText(title) + '</title>'
-    + guides + scene.groups.map(group => renderGroup(group, editor, selected, warned)).join("") + captions + '</svg>';
+    + guides + scene.groups.map(group => renderGroup(group, editor, selected, warned, tickPick)).join("") + captions + '</svg>';
 }
 
 export function exportSheet(doc) {

@@ -1,6 +1,7 @@
 import { waterCycle } from "../../fixtures/water-cycle.mjs";
 import { LIMITS, parseCells, replaceObject, SHAPES, SHAPE_LABELS, translate } from "../model/document.mjs";
 import { buildScene } from "../geometry/scene.mjs";
+import { planTicks, tickReadout } from "../geometry/ticks.mjs";
 import { inspectPage } from "../preflight/check.mjs";
 import { escapeText, exportSheet, svgPage } from "../output/svg.mjs";
 import { decodeDraft, encodeDraft, History, readDraft, writeDraft } from "../storage/drafts.mjs";
@@ -32,9 +33,24 @@ let activeLegend = doc.legend[0]?.shape ?? "";
 let highlight = "";
 let activeCell = 0;
 let drag = null;
+// 画板上当前读取的刻度：{ id, distance }，distance 是距起点的实际弧长（毫米）。
+let tickPick = null;
 const current = () => history.current;
 const findSelected = () => current().objects.find(object => object.id === selection);
 const notice = message => { $("notice").textContent = message; };
+
+function chosenTick(object, distance) {
+  if (!object || object.kind !== "line") return null;
+  return planTicks(object.points, object.tickInterval)
+    .find(tick => Math.abs(tick.distance - distance) < 1e-6) ?? null;
+}
+
+function chooseTick(id, distance) {
+  tickPick = { id, distance };
+  const tick = chosenTick(current().objects.find(object => object.id === id), distance);
+  notice(tick ? tickReadout(tick) : "这道刻度已随线长变化省掉，请重新点选。");
+  render();
+}
 
 function save() {
   try {
@@ -51,7 +67,7 @@ function renderBoard(model = current()) {
   const scene = buildScene(model);
   const issues = inspectPage(model, scene);
   board.innerHTML = svgPage(model.title, scene, {
-    editor: true, selected: highlight || selection, warned: new Set(issues.flatMap(issue => issue.ids))
+    editor: true, selected: highlight || selection, warned: new Set(issues.flatMap(issue => issue.ids)), tickPick
   });
   $("paper-label").textContent = model.title + " · " + model.paper.width + " × " + model.paper.height + " 毫米";
   $("check-summary").textContent = issues.length ? issues.length + " 项待处理" : "通过";
@@ -67,11 +83,12 @@ function renderForms() {
   const selected = findSelected();
   const entry = model.legend.find(row => row.shape === activeLegend);
   if (!selected) selection = model.objects[0]?.id ?? "";
+  if (tickPick && tickPick.id !== selection) tickPick = null;
   if (!entry) activeLegend = model.legend[0]?.shape ?? "";
   activeCell = Math.min(activeCell, (findSelected()?.cells?.length ?? 1) - 1);
   $("objects").innerHTML = model.objects.length
     ? model.objects.map(item => option(item.id, item.name, selection)).join("") : option("", "没有图元", "");
-  $("object-form").innerHTML = objectFields(findSelected(), activeCell);
+  $("object-form").innerHTML = objectFields(findSelected(), activeCell, tickPick);
   $("legend-list").innerHTML = model.legend.length
     ? model.legend.map(row => option(row.shape, row.label, activeLegend)).join("") : option("", "没有图例", "");
   $("legend-form").innerHTML = legendFields(model, activeLegend);
@@ -181,8 +198,16 @@ function editedObject(form) {
   const data = new FormData(form);
   const base = { ...object, name: textValue(data, "name") };
   if (object.kind === "line") {
-    return { ...base, width: numeric(data, "width"), pattern: textValue(data, "pattern"),
+    const tickRaw = textValue(data, "tickInterval");
+    const line = { ...base, width: numeric(data, "width"), pattern: textValue(data, "pattern"),
       points: object.points.map((_, i) => ({ x: numeric(data, "x" + i), y: numeric(data, "y" + i) })) };
+    if (tickRaw === "") delete line.tickInterval;
+    else {
+      const tickInterval = Number(tickRaw);
+      if (!Number.isFinite(tickInterval)) throw new Error("刻度间隔须为有效毫米数。");
+      line.tickInterval = tickInterval;
+    }
+    return line;
   }
   const positioned = { ...base, x: numeric(data, "x"), y: numeric(data, "y") };
   return object.kind === "braille" ? { ...positioned, cells: parseCells(textValue(data, "cells")) }
@@ -209,6 +234,10 @@ objectForm.addEventListener("click", e => {
   if (!button || drag) return;
   if (button.id === "remove-object") {
     apply(() => replaceObject(current(), selection, null));
+    return;
+  }
+  if (button.dataset.tickDistance !== undefined) {
+    chooseTick(selection, Number(button.dataset.tickDistance));
     return;
   }
   const { dot, cellAction, addVertex, removeVertex } = button.dataset;
@@ -281,6 +310,14 @@ function svgPoint(event, inverse) {
 }
 
 board.addEventListener("pointerdown", e => {
+  const tickTarget = e.target.closest?.("[data-tick-distance]");
+  if (tickTarget && !drag && e.button === 0 && e.isPrimary) {
+    e.preventDefault();
+    const groupId = tickTarget.closest("[data-object]")?.dataset.object ?? selection;
+    selectObject(groupId);
+    chooseTick(groupId, Number(tickTarget.dataset.tickDistance));
+    return;
+  }
   const id = e.target.closest("[data-object]")?.dataset.object;
   if (!id || drag || e.button !== 0 || !e.isPrimary) return;
   const matrix = board.querySelector("svg").getScreenCTM();
